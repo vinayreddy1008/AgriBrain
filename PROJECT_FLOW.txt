@@ -1,0 +1,54 @@
+AgriBrain — How It All Works
+
+Building the Knowledge Base (done once before running the chatbot)
+
+The first thing we did was collect agricultural PDFs from ICAR and TNAU — these are
+the two most reliable sources for Indian crop management and farming practices. We
+wrote extract_pdfs.py to open each PDF page by page using PyMuPDF and pull out
+the readable text, saving each document as a plain .txt file.
+
+Those raw text files still had a lot of noise — page numbers, URLs, broken symbols,
+and encoding garbage from the PDF conversion. clean_merge_knowledge.py handles
+all of that with a set of regex rules, then stitches all the cleaned files together into
+one large corpus file called agri_clean_corpus.txt.
+
+That corpus is then split into overlapping chunks of around 900 characters each, with
+a 150-character overlap between adjacent chunks so nothing important gets cut off at
+a boundary. Each chunk is then turned into a 384-dimensional vector using the
+all-MiniLM-L6-v2 SentenceTransformer model. These vectors get stored in a FAISS
+index — either a flat exact-search index for smaller datasets or an IVF approximate
+index for larger ones. The index and the original chunks are saved to disk so the
+chatbot can load them instantly at startup.
+
+
+What Happens When You Ask a Question
+
+When a user types a query, it first goes through a fast-path controller that handles
+simple cases without touching the language model at all — greetings, help requests,
+the crops command, off-topic questions, and so on. This keeps response times fast for
+routine interactions.
+
+If the query is a genuine farming question, the system checks whether a crop name
+was already mentioned earlier in the conversation. If it was and the new query doesn't
+repeat it — for example, the user said "tomato" two turns ago and now just asks "how
+much water does it need" — the system automatically prepends the crop name before
+searching. This query rewriting step makes a noticeable difference in retrieval quality
+for multi-turn conversations.
+
+The rewritten query is then embedded using the same MiniLM model and searched
+against the FAISS index. The top four most relevant chunks are retrieved and assembled
+into a structured prompt that gives Qwen 2.5-1.5B-Instruct the agricultural context
+it needs to generate a useful answer. The model responds with practical, plain-English
+advice grounded in what was actually retrieved — not invented from its pretraining.
+
+The raw output goes through a quick post-processing step to strip any echoed prompt
+text, remove noise, and trim to the last complete sentence before being shown to
+the user.
+
+
+Session Memory
+
+Throughout a conversation, the system keeps track of the active crop, growth stage,
+season, and the type of issue being discussed. This state persists across turns and is
+only cleared when the user explicitly types reset. It is what makes the system feel
+like a proper conversation rather than a series of disconnected one-off searches.
